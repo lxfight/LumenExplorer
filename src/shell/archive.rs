@@ -3,9 +3,50 @@
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossbeam_channel::Receiver;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn next_ascii_temp_name(prefix: &str, ext: &str) -> String {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    if ext.is_empty() { format!(".{prefix}-{pid}-{seq}") } else { format!(".{prefix}-{pid}-{seq}.{ext}") }
+}
+
+/// If `path` contains non-ASCII characters (which older ANSI-entrypoint `tar.exe`
+/// on non-UTF-8 Windows locales turns into `?`), tries `GetShortPathNameW` to obtain
+/// an ASCII-safe 8.3 alias before falling back to the original path.
+fn tar_safe_existing_path(path: &Path) -> PathBuf {
+    if path.to_string_lossy().is_ascii() {
+        return path.to_path_buf();
+    }
+    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+    use windows::core::HSTRING;
+    let wide = HSTRING::from(path);
+    let needed = unsafe { GetShortPathNameW(&wide, None) };
+    if needed > 0 {
+        let mut buf = vec![0u16; needed as usize + 1];
+        let written = unsafe { GetShortPathNameW(&wide, Some(&mut buf)) } as usize;
+        if written > 0 && written <= buf.len() {
+            let short = String::from_utf16_lossy(&buf[..written]);
+            if short.is_ascii() {
+                return PathBuf::from(short);
+            }
+        }
+    }
+    path.to_path_buf()
+}
 
 pub fn is_archive_ext(ext: &str) -> bool {
     matches!(ext, "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst")
@@ -47,6 +88,16 @@ pub fn spawn_extract(archive: PathBuf, dest_dir: PathBuf, into_subfolder: bool) 
     rx
 }
 
+fn system_tar_exe() -> PathBuf {
+    if let Some(sys_root) = std::env::var_os("SystemRoot") {
+        let candidate = PathBuf::from(sys_root).join("System32").join("tar.exe");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from("tar.exe")
+}
+
 fn compress_zip_sync(items: &[PathBuf], dest_dir: &Path) -> ArchiveOutcome {
     if items.is_empty() {
         return ArchiveOutcome {
@@ -85,20 +136,29 @@ fn compress_zip_sync(items: &[PathBuf], dest_dir: &Path) -> ArchiveOutcome {
         };
     }
 
-    let mut cmd = std::process::Command::new("tar.exe");
-    cmd.args(["-a", "-c", "-f"]).arg(&zip_path);
-    let multi_dir = groups.len() > 1;
-    for (idx, (parent, names)) in groups.iter().enumerate() {
-        cmd.arg("-C").arg(parent);
-        if idx == 0 {
-            // End option parsing before filenames so names beginning with `-` cannot inject flags.
+    // Stage into a pure-ASCII filename inside `dest_dir` (via UTF-16 `current_dir`) so
+    // ANSI-entrypoint `tar.exe` on non-Chinese Windows (e.g. en-US CP1252) never mangles
+    // Unicode archive names like `归档.zip` into illegal `??.zip`, then rename atomically.
+    let staging_name = next_ascii_temp_name("lumen-zip", "zip");
+    let staging_path = dest_dir.join(&staging_name);
+    let _staging_guard = TempFileGuard(staging_path.clone());
+
+    let mut cmd = std::process::Command::new(system_tar_exe());
+    cmd.current_dir(dest_dir);
+    cmd.args(["-a", "-c", "-f", &staging_name]);
+    let single_dir = groups.len() == 1;
+    for (parent, names) in &groups {
+        cmd.arg("-C").arg(tar_safe_existing_path(parent));
+        // For a single directory, pass `--` before member names to terminate option parsing.
+        // For multiple directories, bsdtar requires `-C <parent>` between positional groups
+        // (and rejects `--` after positional args), so we neutralize leading `-`/`@` via `./`.
+        if single_dir {
             cmd.arg("--");
         }
         for name in names {
             let text = name.to_string_lossy();
-            // bsdtar treats leading `@` as archive-inclusion even after `--`, and still recognizes
-            // `-C` between positional args; prefixing `./` neutralizes both cleanly.
-            if text.starts_with('@') || (multi_dir && text.starts_with('-')) || text == "-C" {
+            // Neutralize leading `-` (flag injection) and `@` (bsdtar archive-inclusion).
+            if text.starts_with('-') || text.starts_with('@') {
                 let mut safe = std::ffi::OsString::from("./");
                 safe.push(name);
                 cmd.arg(safe);
@@ -108,11 +168,17 @@ fn compress_zip_sync(items: &[PathBuf], dest_dir: &Path) -> ArchiveOutcome {
         }
     }
     match cmd.creation_flags(CREATE_NO_WINDOW.0).output() {
-        Ok(out) if out.status.success() => {
-            ArchiveOutcome { message: format!("已压缩为 {zip_name}"), select_name: Some(zip_name), error: None }
-        }
+        Ok(out) if out.status.success() => match std::fs::rename(&staging_path, &zip_path) {
+            Ok(()) => {
+                ArchiveOutcome { message: format!("已压缩为 {zip_name}"), select_name: Some(zip_name), error: None }
+            }
+            Err(err) => ArchiveOutcome {
+                message: String::new(),
+                select_name: None,
+                error: Some(format!("重命名压缩包失败: {err}")),
+            },
+        },
         Ok(out) => {
-            let _ = std::fs::remove_file(&zip_path);
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             ArchiveOutcome {
                 message: String::new(),
@@ -121,7 +187,6 @@ fn compress_zip_sync(items: &[PathBuf], dest_dir: &Path) -> ArchiveOutcome {
             }
         }
         Err(err) => {
-            let _ = std::fs::remove_file(&zip_path);
             ArchiveOutcome { message: String::new(), select_name: None, error: Some(format!("压缩失败: {err}")) }
         }
     }
@@ -156,13 +221,36 @@ fn extract_sync(archive: &Path, dest_dir: &Path, into_subfolder: bool) -> Archiv
         (dest_dir.to_path_buf(), None, !existed)
     };
 
-    let output = std::process::Command::new("tar.exe")
+    // Run with UTF-16 `current_dir(&target_dir)` (eliminating `-C <unicode_dir>`) and stage
+    // non-ASCII archive paths through an ASCII-safe hardlink / 8.3 alias / copy so ANSI-entrypoint
+    // `tar.exe` on non-UTF-8 Windows locales can always open Unicode archive names like `归档.zip`.
+    let mut _extract_staging_guard: Option<TempFileGuard> = None;
+    let tar_archive_arg: PathBuf = if archive.to_string_lossy().is_ascii() {
+        archive.to_path_buf()
+    } else {
+        let short = tar_safe_existing_path(archive);
+        if short.to_string_lossy().is_ascii() {
+            short
+        } else {
+            let ext = archive.extension().and_then(|e| e.to_str()).filter(|e| e.is_ascii()).unwrap_or("zip");
+            let temp_name = next_ascii_temp_name("lumen-extract", ext);
+            let temp_path = target_dir.join(&temp_name);
+            if std::fs::hard_link(archive, &temp_path).is_ok() || std::fs::copy(archive, &temp_path).is_ok() {
+                _extract_staging_guard = Some(TempFileGuard(temp_path));
+                PathBuf::from(temp_name)
+            } else {
+                archive.to_path_buf()
+            }
+        }
+    };
+
+    let output = std::process::Command::new(system_tar_exe())
+        .current_dir(&target_dir)
         .args(["-x", "-f"])
-        .arg(archive)
-        .arg("-C")
-        .arg(&target_dir)
+        .arg(&tar_archive_arg)
         .creation_flags(CREATE_NO_WINDOW.0)
         .output();
+    drop(_extract_staging_guard);
     match output {
         Ok(out) if out.status.success() => ArchiveOutcome {
             message: format!("已解压到 {}", target_dir.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
