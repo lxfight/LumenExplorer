@@ -653,21 +653,21 @@ impl LumenApp {
             self.command(Command::ToggleWinE);
         }
 
-        let (auto_badge, auto_sub) = if probes.is_auto_start {
-            ("已启用", "通过注册表 Run 键自启（安装程序托管，可在任务管理器「启动应用」中管理）")
+        let (auto_title, auto_sub) = if probes.is_auto_start {
+            (
+                "开机静默自启（已启用）",
+                "已通过安装程序 Run 注册表项或启动文件夹生效；可点击打开启动目录管理快捷方式（附 --background）",
+            )
         } else {
-            ("未启用", "通过注册表 Run 键自启（主程序不写入注册表，可运行安装程序按需勾选）")
+            (
+                "开机静默自启（未启用）",
+                "可重新运行安装程序勾选，或点击打开启动目录（shell:startup）放入带 --background 的 Lumen 快捷方式",
+            )
         };
-        status_indicator_card(
-            ui,
-            t,
-            w,
-            "开机静默自启",
-            auto_sub,
-            auto_badge,
-            if probes.is_auto_start { status_ok_color(t) } else { t.text_tertiary },
-            probes.is_auto_start,
-        );
+        if action_card(ui, t, w, "set-autostart", auto_title, auto_sub, "打开启动目录", focus) {
+            invalidate_system_probes();
+            self.command(Command::ToggleAutoStart);
+        }
     }
 
     fn paint_settings_search(&mut self, ui: &mut egui::Ui, t: &Theme, w: f32, focus: &mut FocusTracker) {
@@ -1064,60 +1064,6 @@ fn status_banner(ui: &mut egui::Ui, t: &Theme, w: f32, dot: Color32, title: &str
         0.0,
     );
     widgets::galley_at(ui.painter(), Pos2::new(rect.left() + 28.0, rect.top() + 32.0), sub_g, t.text_tertiary);
-    ui.add_space(6.0);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn status_indicator_card(
-    ui: &mut egui::Ui,
-    t: &Theme,
-    w: f32,
-    title: &str,
-    subtitle: &str,
-    badge_label: &str,
-    dot_color: Color32,
-    active: bool,
-) {
-    let badge_g = widgets::galley(ui, badge_label, theme::semibold(11.0), t.text, 96.0);
-    let badge_w = (badge_g.size().x + 26.0).clamp(68.0, 108.0);
-    let text_w = (w - badge_w - 32.0).max(80.0);
-    let sub_g = widgets::galley_wrap(ui, subtitle, theme::font(11.0), t.text_tertiary, text_w, 2);
-    let card_h = (10.0 + 20.0 + 3.0 + sub_g.size().y + 10.0).max(56.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, card_h), Sense::hover());
-
-    ui.painter().rect_filled(rect, CornerRadius::same(6), t.surface_alt);
-    ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-
-    widgets::text_left(
-        ui,
-        ui.painter(),
-        Rect::from_min_max(
-            Pos2::new(rect.left() + 12.0, rect.top() + 9.0),
-            Pos2::new(rect.right() - badge_w - 20.0, rect.top() + 29.0),
-        ),
-        title,
-        theme::semibold(12.5),
-        t.text,
-        0.0,
-    );
-    widgets::galley_at(ui.painter(), Pos2::new(rect.left() + 12.0, rect.top() + 32.0), sub_g, t.text_tertiary);
-
-    let badge_rect = Rect::from_center_size(
-        Pos2::new(rect.right() - badge_w * 0.5 - 12.0, rect.center().y),
-        Vec2::new(badge_w, 24.0),
-    );
-    let badge_bg = if active { t.accent_soft } else { t.surface_raised };
-    let badge_fg = if active { t.accent_text } else { t.text_secondary };
-    ui.painter().rect_filled(badge_rect, CornerRadius::same(12), badge_bg);
-    ui.painter().rect_stroke(badge_rect, CornerRadius::same(12), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
-    ui.painter().circle_filled(Pos2::new(badge_rect.left() + 10.0, badge_rect.center().y), 3.5, dot_color);
-    let fg_g = widgets::galley(ui, badge_label, theme::semibold(11.0), badge_fg, badge_w - 20.0);
-    widgets::galley_at(
-        ui.painter(),
-        Pos2::new(badge_rect.left() + 18.0, badge_rect.center().y - fg_g.size().y * 0.5),
-        fg_g,
-        badge_fg,
-    );
     ui.add_space(6.0);
 }
 

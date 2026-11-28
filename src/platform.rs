@@ -49,6 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR};
 
 const WM_TRAY: u32 = WM_APP + 1;
+const WM_IPC_WAKE: u32 = WM_APP + 2;
 const GLOBAL_HOTKEY_ID: i32 = 0x4C45; // 'LE'
 const TRAY_UID: u32 = 1;
 const TRAY_CMD_OPEN: u32 = 1;
@@ -310,6 +311,17 @@ pub fn take_tray_action() -> u8 {
 
 pub fn take_global_hotkey() -> bool {
     HOTKEY_TRIGGERED.swap(false, Ordering::Relaxed)
+}
+
+/// Asynchronously asks the UI thread's window subclass to restore and focus
+/// the main window. Safe from background threads (e.g. IPC server) and works
+/// even while the window is hidden in the system tray (`SW_HIDE`), where
+/// `egui::Context::request_repaint()` alone does not receive `WM_PAINT`.
+pub fn post_restore_and_focus() {
+    let hwnd = hwnd();
+    if !hwnd.0.is_null() {
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_IPC_WAKE, WPARAM(0), LPARAM(0)) };
+    }
 }
 
 /// Shows or hides the window from the system tray and brings it to foreground.
@@ -758,6 +770,11 @@ unsafe extern "system" fn subclass_proc(
                 show_tray_menu(hwnd);
                 return LRESULT(0);
             }
+        }
+        WM_IPC_WAKE => {
+            restore_and_focus();
+            wake();
+            return LRESULT(0);
         }
         WM_HOTKEY => {
             if wparam.0 as i32 == GLOBAL_HOTKEY_ID {

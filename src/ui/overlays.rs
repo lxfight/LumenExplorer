@@ -51,6 +51,9 @@ enum MenuCheck {
     SystemFiles,
     DetailsPane,
     SplitView,
+    TrayResident,
+    WinE,
+    AutoStart,
 }
 
 #[derive(Clone, Copy)]
@@ -157,6 +160,10 @@ const MENU: &[MenuEntry] = &[
     item("在终端中打开", None, Command::OpenTerminal, MenuCheck::None, ALWAYS),
     item("刷新", Some("F5"), Command::Refresh, MenuCheck::None, ALWAYS),
     SEP,
+    item("关闭时常驻托盘", None, Command::ToggleTrayResident, MenuCheck::TrayResident, ALWAYS),
+    item("全局呼出快捷键", Some("Ctrl+Alt+E"), Command::ToggleWinE, MenuCheck::WinE, ALWAYS),
+    item("开机静默自启（启动目录）", None, Command::ToggleAutoStart, MenuCheck::AutoStart, ALWAYS),
+    SEP,
     item("设置…", Some("Ctrl+,"), Command::OpenSettings, MenuCheck::None, ALWAYS),
 ];
 
@@ -245,21 +252,13 @@ fn menu_checked(app: &LumenApp, check: MenuCheck) -> bool {
         MenuCheck::SystemFiles => app.show_system,
         MenuCheck::DetailsPane => app.details_visible,
         MenuCheck::SplitView => app.secondary_tab.is_some(),
+        MenuCheck::TrayResident => app.settings.tray_resident,
+        MenuCheck::WinE => app.settings.intercept_win_e,
+        MenuCheck::AutoStart => crate::shell::integrate::is_auto_start(),
     }
-}
-
-/// App-level system settings relocated exclusively to Settings Center (UI-09).
-const SETTINGS_ONLY_COMMANDS: [Command; 4] =
-    [Command::ToggleTrayResident, Command::ToggleWinE, Command::ToggleAutoStart, Command::ToggleMica];
-
-fn is_settings_only_command(cmd: Command) -> bool {
-    SETTINGS_ONLY_COMMANDS.contains(&cmd)
 }
 
 fn menu_enabled(app: &LumenApp, item: &MenuItem) -> bool {
-    if is_settings_only_command(item.command) {
-        return false;
-    }
     match item.gate {
         MenuGate::Always => true,
         MenuGate::Selection => !app.active().selection.is_empty(),
@@ -1422,7 +1421,7 @@ mod tests {
     #[test]
     fn more_menu_bounds_height_and_separates_label_from_shortcut() {
         let natural = more_menu_natural_height();
-        assert!(natural < 750.0, "slimmed more menu should be far shorter than legacy 943px, got {natural}");
+        assert!(natural < 800.0, "reorganized more menu should stay well below legacy 943px, got {natural}");
 
         for win_h in [520.0f32, 600.0, 900.0] {
             let full = Rect::from_min_size(Pos2::ZERO, Vec2::new(820.0, win_h));
@@ -1452,16 +1451,11 @@ mod tests {
             (label_rect.right() - (row.right() - 96.0)).abs() < 0.01,
             "label right edge must align with row.right() - 96.0"
         );
-        // Ensure no system-only settings toggle leaked back into `MENU`.
-        for entry in MENU {
-            if let MenuEntry::Item(item) = entry {
-                assert!(
-                    !is_settings_only_command(item.command),
-                    "settings-only command {:?} must stay out of more menu",
-                    item.command
-                );
-            }
-        }
+        // Verify tray-resident, global hotkey, and autostart shortcuts remain exposed in `MENU`.
+        let has_cmd = |cmd| MENU.iter().any(|entry| matches!(entry, MenuEntry::Item(it) if it.command == cmd));
+        assert!(has_cmd(Command::ToggleTrayResident));
+        assert!(has_cmd(Command::ToggleWinE));
+        assert!(has_cmd(Command::ToggleAutoStart));
     }
 
     /// BUG-15: clicking inside the BatchRename card (e.g. title or spacing) must

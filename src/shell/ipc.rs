@@ -296,6 +296,9 @@ fn serve_pipe_loop(pipe_name: &str, tx: Sender<LaunchTarget>, stop_on_quit: bool
                     }
                 } else {
                     let _ = tx.send(target);
+                    // Post onto the UI thread so a tray-hidden (SW_HIDE) or --background
+                    // window unhides immediately instead of waiting on WM_PAINT.
+                    crate::platform::post_restore_and_focus();
                     crate::platform::wake();
                 }
             }
