@@ -9,4 +9,5 @@ pub mod settings_ui;
 pub mod sidebar;
 pub mod spring;
 pub mod statusbar;
+pub mod storage_notice;
 pub mod widgets;

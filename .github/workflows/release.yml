@@ -46,11 +46,15 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File installer\build.ps1
 
-      - name: Prepare checksums
+      - name: Prepare standalone executable and checksums
         shell: pwsh
         run: |
-          $files = Get-ChildItem dist\LumenSetup-*-x64.exe
-          if (-not $files) { throw "No installer executable produced under dist/" }
+          $installers = @(Get-ChildItem dist\LumenSetup-*-x64.exe -File)
+          if ($installers.Count -ne 1) { throw "Expected exactly one installer under dist/" }
+          $installer = $installers[0]
+          $standaloneName = $installer.Name -replace '^LumenSetup-', 'Lumen-'
+          $standalone = Copy-Item target\release\lumen.exe (Join-Path dist $standaloneName) -PassThru -ErrorAction Stop
+          $files = @($installer, $standalone)
           $lines = foreach ($f in $files) {
             $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$h  $($f.Name)"
@@ -63,6 +67,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             dist/LumenSetup-*-x64.exe
+            dist/Lumen-*-x64.exe
             dist/SHA256SUMS.txt

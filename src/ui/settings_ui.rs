@@ -589,6 +589,56 @@ impl LumenApp {
         ) {
             self.settings.backspace_goes_back = !self.settings.backspace_goes_back;
         }
+        ui.add_space(12.0);
+        section_title(ui, t, "侧栏存储提醒");
+        if toggle_card(
+            ui,
+            t,
+            w,
+            "set-storage-reminders",
+            "C 盘存储提醒",
+            None,
+            "在侧栏提示普通桌面软件的 C 盘安装位置，以及微信、QQ 的 C 盘聊天记录；关闭后重启也不再显示",
+            self.settings.c_drive_storage_reminders,
+            focus,
+        ) {
+            self.set_storage_reminders_enabled(!self.settings.c_drive_storage_reminders, ui.ctx());
+        }
+        if self.settings.c_drive_storage_reminders
+            && action_card(
+                ui,
+                t,
+                w,
+                "set-storage-refresh",
+                "重新检测存储位置",
+                "后台检查已安装应用、常见安装位置和聊天记录目录，不读取聊天内容",
+                "重新检测",
+                focus,
+            )
+        {
+            self.refresh_storage_reminders(ui.ctx());
+        }
+        if !self.settings.ignored_storage_apps.is_empty()
+            && action_card(
+                ui,
+                t,
+                w,
+                "set-storage-reset-ignored",
+                "恢复已忽略的软件",
+                &format!(
+                    "已忽略 {} 个软件，恢复后重新检查这些软件的存储位置",
+                    self.settings.ignored_storage_apps.len()
+                ),
+                "恢复提醒",
+                focus,
+            )
+        {
+            self.settings.ignored_storage_apps.clear();
+            self.last_save = 0.0;
+            if self.settings.c_drive_storage_reminders {
+                self.refresh_storage_reminders(ui.ctx());
+            }
+        }
     }
 
     fn paint_settings_integration(&mut self, ui: &mut egui::Ui, t: &Theme, w: f32, focus: &mut FocusTracker) {

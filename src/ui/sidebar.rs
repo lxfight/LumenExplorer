@@ -583,6 +583,7 @@ impl LumenApp {
             }
 
             ui.add_space(12.0);
+            self.paint_storage_notice(ui, inner_width, clicked_outside, overlay_open);
         });
 
         self.sidebar.quick = quick;

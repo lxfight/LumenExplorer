@@ -204,6 +204,11 @@ impl LumenApp {
     pub(super) fn poll_background(&mut self, ctx: &egui::Context) {
         self.sync_active_tab_focus();
         self.icons.poll(ctx);
+        if self.settings.c_drive_storage_reminders {
+            self.storage_scanner.poll();
+        } else {
+            self.storage_scanner.clear();
+        }
 
         if let Some(rx) = &self.drives_rx
             && let Ok(drives) = rx.try_recv()

@@ -64,6 +64,11 @@ pub struct Settings {
     pub mica_backdrop: bool,
     #[serde(default = "default_true")]
     pub spring_animations: bool,
+    #[serde(default = "default_true")]
+    pub c_drive_storage_reminders: bool,
+    /// Stable application IDs individually hidden from C: storage reminders.
+    #[serde(default)]
+    pub ignored_storage_apps: Vec<String>,
     #[serde(default)]
     pub hide_extensions: bool,
     #[serde(default)]
@@ -126,6 +131,8 @@ impl Default for Settings {
             intercept_win_e: false,
             mica_backdrop: false,
             spring_animations: true,
+            c_drive_storage_reminders: true,
+            ignored_storage_apps: Vec::new(),
             hide_extensions: false,
             show_checkboxes: false,
             compact_mode: false,
@@ -154,7 +161,16 @@ impl Default for Settings {
 }
 
 pub fn config_dir() -> PathBuf {
-    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Lumen")
+    // Headless UI tests can exercise autosave. Never let them overwrite the
+    // running user's tabs, layout or reminder preferences.
+    #[cfg(test)]
+    {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-configs").join(std::process::id().to_string())
+    }
+    #[cfg(not(test))]
+    {
+        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Lumen")
+    }
 }
 
 pub fn load() -> Settings {
@@ -233,6 +249,8 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"theme":"dark","future_option":42}"#).unwrap();
         assert_eq!(settings.theme, ThemeMode::Dark);
         assert!(settings.sort_ascending);
+        assert!(settings.c_drive_storage_reminders);
+        assert!(settings.ignored_storage_apps.is_empty());
         assert!(settings.folders.is_empty());
     }
 
@@ -243,6 +261,30 @@ mod tests {
         save_to(&dir, &settings).unwrap();
         assert_eq!(load_from(&dir), settings);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn storage_reminder_opt_out_survives_restart() {
+        let dir = sandbox("storage-opt-out");
+        let settings = Settings {
+            c_drive_storage_reminders: false,
+            ignored_storage_apps: vec!["wechat".into(), "qq".into()],
+            ..Default::default()
+        };
+        save_to(&dir, &settings).unwrap();
+        let loaded = load_from(&dir);
+        assert!(!loaded.c_drive_storage_reminders);
+        assert_eq!(loaded.ignored_storage_apps, ["wechat", "qq"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn test_configuration_is_isolated_from_user_settings() {
+        let test_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-configs");
+        assert!(config_dir().starts_with(test_root));
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            assert_ne!(config_dir(), PathBuf::from(appdata).join("Lumen"));
+        }
     }
 
     #[test]

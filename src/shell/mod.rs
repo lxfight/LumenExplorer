@@ -13,6 +13,7 @@ pub mod op_worker;
 pub mod ops;
 pub mod search;
 pub mod shellnew;
+pub mod storage;
 pub mod suggest;
 pub mod updater;
 pub mod watch;

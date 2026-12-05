@@ -151,6 +151,10 @@ pub fn open(item: &Path) -> anyhow::Result<()> {
     shell_execute("open", item)
 }
 
+pub fn open_installed_apps() -> anyhow::Result<()> {
+    shell_execute("open", Path::new("ms-settings:appsfeatures"))
+}
+
 pub fn run_as_admin(item: &Path) -> anyhow::Result<()> {
     shell_execute("runas", item)
 }

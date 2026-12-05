@@ -70,6 +70,10 @@ pub struct LumenApp {
     pub(crate) search_owner_uid: Option<u64>,
     last_focused_tab_uid: u64,
     pub(crate) sidebar: SidebarState,
+    pub(crate) storage_scanner: crate::shell::storage::StorageScanner,
+    pub(crate) storage_expanded: bool,
+    pub(crate) storage_details: Option<String>,
+    pub(crate) storage_uninstall_confirmation: Option<crate::shell::storage::RegisteredUninstall>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) dialog: Option<Dialog>,
     pub(crate) rename: Option<RenameState>,
@@ -286,6 +290,9 @@ impl LumenApp {
             settings.tray_resident = true;
         }
         let mut app = Self::with_context(&cc.egui_ctx, settings);
+        if app.settings.c_drive_storage_reminders {
+            app.refresh_storage_reminders(&cc.egui_ctx);
+        }
         if !cli.new_window {
             app.ipc_rx = Some(crate::shell::ipc::start_server());
         }
@@ -437,6 +444,10 @@ impl LumenApp {
             search_owner_uid: None,
             last_focused_tab_uid: initial_uid,
             sidebar: SidebarState { quick: Vec::new(), drives: Vec::new(), quick_open: true, pc_open: true },
+            storage_scanner: Default::default(),
+            storage_expanded: false,
+            storage_details: None,
+            storage_uninstall_confirmation: None,
             toasts: Vec::new(),
             dialog: None,
             rename: None,
